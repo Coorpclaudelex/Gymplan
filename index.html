@@ -170,6 +170,14 @@ select.inp{font-size:17px}
 .linkbtn{background:none;border:0;padding:0;color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px;min-height:44px}
 
 [hidden]{display:none !important}
+.lbl2{font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.delta{font-size:14px;font-weight:600;color:var(--accent)}
+.daybar{position:sticky;top:0;z-index:3;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:10px 14px;display:grid;gap:2px;font-size:14px;color:var(--muted)}
+.daybar b{color:var(--ink);font-size:18px;font-family:var(--display)}
+.inplan{color:var(--accent);font-weight:700}
+@keyframes flashbg{0%{background:var(--accent-soft)}100%{background:var(--surface)}}
+.card.flash{animation:flashbg 1.2s ease-out}
+@media (prefers-reduced-motion: reduce){.card.flash{animation:none}}
 .nextday{border-radius:14px;padding:12px 14px;background:var(--accent-soft);font-size:15px}
 .hs h2{font-size:19px}
 .hs .meta{color:var(--muted);font-size:14px;margin-top:2px}
@@ -220,7 +228,7 @@ select.inp{font-size:17px}
 .item .nm{flex:1}
 .item .qt{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .item.done .nm,.item.done .qt{text-decoration:line-through;color:var(--muted)}
-.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 84px);transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:14px;font-weight:600;font-size:15px;z-index:20;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast{width:min(92vw,440px);text-align:center;line-height:1.4;position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 84px);transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:14px;font-weight:600;font-size:15px;z-index:20;opacity:0;pointer-events:none;transition:opacity .2s}
 .toast.on{opacity:1}
 @media (prefers-reduced-motion: reduce){.toast{transition:none}}
 </style>
@@ -250,6 +258,7 @@ select.inp{font-size:17px}
     <input id="q" class="search" type="search" placeholder="z. B. Lachs, Skyr, Hähnchen" autocomplete="off">
     <div class="chips" id="catChips" role="group" aria-label="Mahlzeit"></div>
     <div class="chips" id="typChips" role="group" aria-label="Typ"></div>
+    <div class="daybar" id="recDay"></div>
     <div class="count" id="recCount"></div>
     <div id="recList" style="display:grid;gap:12px"></div>
   </section>
@@ -350,6 +359,7 @@ select.inp{font-size:17px}
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
   <header>
     <div class="hd"><h2 id="sheetTitle">Tauschen</h2><button class="close" id="sheetClose" type="button" aria-label="Schließen">✕</button></div>
+    <div class="tip" id="sheetNow"></div>
     <div class="chips" id="sheetChips" role="group" aria-label="Typ"></div>
   </header>
   <div class="list" id="sheetList"></div>
@@ -633,16 +643,26 @@ function tagHtml(d){
   return `<div class="tags">${t.join("")}</div>`;
 }
 
+function dayTotals(){
+  const list = SLOTS.map(s=>V(sel[s.key])), xs = todayExtras();
+  return {list, xs, kcal: list.reduce((a,d)=>a+d.kcal,0) + xs.reduce((a,x)=>a+x.kcal,0),
+          p: Math.round(list.reduce((a,d)=>a+d.p,0) + xs.reduce((a,x)=>a+x.p,0))};
+}
+const signed = (n,u) => (n>0?"+":n<0?"−":"±")+fmt(Math.abs(n))+u;
+function choose(key, dish){
+  const before=dayTotals();
+  sel[key]=dish; saveSel(); renderDay(); renderRecipes();
+  const after=dayTotals(), s=SLOTS.find(x=>x.key===key);
+  toast(`${s.label}: ${dish.name}. Heute jetzt ${fmt(after.kcal)} kcal (${signed(after.kcal-before.kcal," kcal")}) und ${after.p} g Eiweiß (${signed(after.p-before.p," g")}).`);
+  const sm=document.getElementById("summary"); sm.classList.remove("flash"); void sm.offsetWidth; sm.classList.add("flash");
+}
 function renderSummary(){
-  const list = SLOTS.map(s=>V(sel[s.key]));
-  const xs = todayExtras();
-  const kcal = list.reduce((a,d)=>a+d.kcal,0) + xs.reduce((a,x)=>a+x.kcal,0);
-  const p = Math.round(list.reduce((a,d)=>a+d.p,0) + xs.reduce((a,x)=>a+x.p,0));
+  const {list, xs, kcal, p} = dayTotals();
   const warmCount = list.filter(d=>d.warm).length;
   const diff = kcal-TARGET.kcal;
   let kStat, kCls;
   if(T.incomplete){kStat="";kCls="";}
-  else if(Math.abs(diff)<=100){kStat="Passt genau zu deinem Ziel.";kCls="ok";}
+  else if(Math.abs(diff)<=100){kStat=diff<=0?`Passt zu deinem Ziel – noch ${fmt(-diff)} kcal frei.`:`Passt zu deinem Ziel – ${fmt(diff)} kcal drüber, kein Problem.`;kCls="ok";}
   else if(diff>0){kStat=`${fmt(diff)} kcal über dem Ziel – tausch ein Gericht gegen ein leichteres.`;kCls="warn";}
   else {kStat=`${fmt(-diff)} kcal unter dem Ziel – ein Snack mehr ist okay.`;kCls="warn";}
   let pStat,pCls;
@@ -653,6 +673,7 @@ function renderSummary(){
   const maxK = Math.max(2300, TARGET.kcal*1.3), maxP = Math.max(200, TARGET.pMax*1.3);
   document.getElementById("summary").innerHTML = `
     <div class="metric">
+      <div class="lbl2">Heute geplant</div>
       <div class="top"><span class="big num">${fmt(kcal)} kcal</span><span class="of num">${T.incomplete?"":"Ziel ca. "+fmt(Math.round(TARGET.kcal/10)*10)}</span></div>
       <div class="bar" aria-hidden="true"><span class="zone" style="left:${(TARGET.kcal-100)/maxK*100}%;width:${200/maxK*100}%"></span><i style="width:${Math.min(kcal/maxK,1)*100}%;opacity:.85"></i></div>
       <div class="status ${kCls}">${kStat}</div>
@@ -705,19 +726,28 @@ function closeSheet(){
 }
 function renderSheet(){
   document.getElementById("sheetChips").innerHTML = TYPES.map(t=>`<button class="chip" type="button" data-styp="${t}" aria-pressed="${t===sheetTyp}">${t}</button>`).join("");
-  const cur = sel[sheetSlot.key];
+  const cur = sel[sheetSlot.key], curV = V(cur);
   const items = DISHES.filter(d=>d.cat===sheetSlot.cat && (sheetTyp==="Alle"||d.typ===sheetTyp)).map(V);
+  const tot = dayTotals();
+  document.getElementById("sheetNow").innerHTML = `Heute geplant: <b class="num">${fmt(tot.kcal)} kcal · ${tot.p} g Eiweiß</b>${T.incomplete?"":` (Ziel ca. ${fmt(Math.round(TARGET.kcal/10)*10)} kcal · ${TARGET.pMin}–${TARGET.pMax} g)`}`;
   document.getElementById("sheetList").innerHTML = items.map(d=>`
     <button type="button" class="opt ${d.id===cur.id?"cur":""}" data-pick="${d.id}">
       <b>${esc(d.name)}${d.id===cur.id?" · aktuell":""}</b>
       ${tagHtml(d)}
+      ${d.id===cur.id?"":`<span class="delta num">Tagessumme danach: ${fmt(tot.kcal-curV.kcal+d.kcal)} kcal (${signed(d.kcal-curV.kcal," kcal")}) · ${tot.p-curV.p+d.p} g Eiweiß (${signed(d.p-curV.p," g")})</span>`}
       <span class="z2">${esc(d.z.join(", "))}</span>
     </button>`).join("") || `<p class="tip">Keine Gerichte für diesen Filter.</p>`;
 }
 
 /* Recipes */
 let rCat="alle", rTyp="Alle", rQ="";
+function renderRecDay(){
+  const el=document.getElementById("recDay"); if(!el) return;
+  const t=dayTotals();
+  el.innerHTML=`<span>Heute geplant</span><b class="num">${fmt(t.kcal)} kcal · ${t.p} g Eiweiß</b>${T.incomplete?"":`<span class="num">Ziel ca. ${fmt(Math.round(TARGET.kcal/10)*10)} kcal · ${TARGET.pMin}–${TARGET.pMax} g</span>`}`;
+}
 function renderRecipes(){
+  renderRecDay();
   const cats=[["alle","Alle"],["fr","Frühstück"],["sn","Snacks"],["k","Kalt"],["w","Warm"]];
   document.getElementById("catChips").innerHTML = cats.map(([k,l])=>`<button class="chip" type="button" data-rcat="${k}" aria-pressed="${k===rCat}">${l}</button>`).join("");
   document.getElementById("typChips").innerHTML = TYPES.map(t=>`<button class="chip" type="button" data-rtyp="${t}" aria-pressed="${t===rTyp}">${t}</button>`).join("");
@@ -728,8 +758,9 @@ function renderRecipes(){
     const btns = d.cat==="sn"
       ? `<button class="btn" type="button" data-use="${d.id}" data-slot="s1">Als Snack vormittags</button><button class="btn" type="button" data-use="${d.id}" data-slot="s2">Als Snack nachmittags</button>`
       : `<button class="btn primary" type="button" data-use="${d.id}" data-slot="${d.cat}">Für heute wählen</button>`;
+    const inPlan = SLOTS.filter(s=>sel[s.key].id===d.id).map(s=>s.key==="s1"?"Snack vormittags":s.key==="s2"?"Snack nachmittags":s.label);
     return `<article class="card rec">
-      <div class="slot"><span>${CAT[d.cat]}</span></div>
+      <div class="slot"><span>${CAT[d.cat]}</span>${inPlan.length?`<small class="inplan">✓ heute: ${esc(inPlan.join(", "))}</small>`:""}</div>
       <h3>${esc(d.name)}</h3>
       ${tagHtml(d)}
       <span class="z2">${esc(d.z.join(", "))}</span>
@@ -1074,7 +1105,7 @@ function renderWerte(){
       <div class="val"><small>BMI</small><b class="num">${numDE(T.bmi)}</b></div>
       <div class="val"><small>Portionsgröße</small><b class="num">${F===1?"normal":"× "+numDE(F,2)}</b></div>
     </div>
-    <p class="tip" style="margin:12px 0 0">Berechnet nach Mifflin-St-Jeor. ${F===1?"Die Gerichte passen ohne Anpassung zu deinem Ziel.":`Alle Mengen in den Gerichten und in der Einkaufsliste sind für dich ${F>1?"größer":"kleiner"} gerechnet.`}</p>`;
+    <p class="tip" style="margin:12px 0 0">Das ist dein Tagesbedarf. Er hängt von Gewicht, Größe, Alter, Alltag und Ziel ab, nicht von den Gerichten. Was du heute geplant hast, siehst du unter „Heute“ oben. Berechnet nach Mifflin-St-Jeor. ${F===1?"Die Gerichte passen ohne Anpassung zu deinem Ziel.":`Alle Mengen in den Gerichten und in der Einkaufsliste sind für dich ${F>1?"größer":"kleiner"} gerechnet.`}</p>`;
 }
 function renderSync(){
   const el=document.getElementById("syncNote"); if(!el) return;
@@ -1298,7 +1329,7 @@ document.getElementById("bkFile").addEventListener("change",async e=>{
 
 /* Toast */
 let tt;
-function toast(msg){const t=document.getElementById("toast");t.textContent=msg;t.classList.add("on");clearTimeout(tt);tt=setTimeout(()=>t.classList.remove("on"),1800);}
+function toast(msg){const t=document.getElementById("toast");t.textContent=msg;t.classList.add("on");clearTimeout(tt);tt=setTimeout(()=>t.classList.remove("on"),Math.max(1800,msg.length*45));}
 
 /* Views */
 const VIEWS=["heute","rezepte","einkauf","training","werte"];
@@ -1316,16 +1347,14 @@ document.addEventListener("click",e=>{
   if(b.dataset.rand){
     const s=SLOTS.find(x=>x.key===b.dataset.rand);
     const pool=DISHES.filter(d=>d.cat===s.cat&&d.id!==sel[s.key].id&&!(s.cat==="fr"&&d.warm));
-    sel[s.key]=pool[Math.floor(Math.random()*pool.length)]; saveSel(); renderDay(); return;
+    choose(s.key, pool[Math.floor(Math.random()*pool.length)]); return;
   }
   if(b.dataset.styp){ sheetTyp=b.dataset.styp; renderSheet(); return; }
-  if(b.dataset.pick){ sel[sheetSlot.key]=DISHES[+b.dataset.pick]; saveSel(); closeSheet(); renderDay(); return; }
+  if(b.dataset.pick){ const k=sheetSlot.key; closeSheet(); choose(k, DISHES[+b.dataset.pick]); return; }
   if(b.dataset.rcat){ rCat=b.dataset.rcat; renderRecipes(); return; }
   if(b.dataset.rtyp){ rTyp=b.dataset.rtyp; renderRecipes(); return; }
   if(b.dataset.use){
-    const d=DISHES[+b.dataset.use]; sel[b.dataset.slot]=d; saveSel(); renderDay();
-    const s=SLOTS.find(x=>x.key===b.dataset.slot);
-    toast(`„${d.name}“ ist jetzt dein ${s.label}${s.key==="s1"?" vormittags":s.key==="s2"?" nachmittags":""}.`); return;
+    choose(b.dataset.slot, DISHES[+b.dataset.use]); return;
   }
   if(b.dataset.tday){ tDays[tPlan]=b.dataset.tday; persist("train"); renderTraining(); return; }
   if(b.dataset.tmode){ tMode=b.dataset.tmode; renderTraining(); window.scrollTo(0,0); return; }
