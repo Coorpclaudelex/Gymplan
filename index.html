@@ -170,6 +170,13 @@ select.inp{font-size:17px}
 .linkbtn{background:none;border:0;padding:0;color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px;min-height:44px}
 
 [hidden]{display:none !important}
+.bar .mark{position:absolute;top:-3px;bottom:-3px;width:3px;border-radius:2px;background:var(--ink);opacity:.55}
+.plansum{display:grid;gap:3px;font-size:14px;color:var(--muted);border-top:1px solid var(--line);padding-top:10px}
+.plansum b{color:var(--ink)}
+.meal.eaten{opacity:.72}
+.meal.eaten h3{text-decoration:line-through;text-decoration-thickness:2px}
+.eatbtn{width:100%;min-height:52px;font-size:17px}
+.eatbtn.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}
 .lbl2{font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 .delta{font-size:14px;font-weight:600;color:var(--accent)}
 .daybar{position:sticky;top:0;z-index:3;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:10px 14px;display:grid;gap:2px;font-size:14px;color:var(--muted)}
@@ -553,6 +560,7 @@ const ACTS = [[1.375,"Wenig Bewegung","Bürojob, wenig Schritte"],[1.5,"Normal",
 const BASE_DAY = 1740; // kcal of the dishes as written
 let profile = {...DEFAULT_PROFILE};
 let extras = {d:"", items:[]};
+let eaten = {d:"", keys:[]};
 let favs = [];
 let weights = [];          // [{d:"YYYY-MM-DD", kg}]
 let sel = {};
@@ -593,7 +601,7 @@ function scaleStr(str,pF,cF){
 }
 function recompute(){
   T = calc();
-  TARGET = {kcal:T.kcal, pMin:T.pMin, pMax:T.pMax};
+  TARGET = {kcal:Math.round(T.kcal/10)*10, pMin:T.pMin, pMax:T.pMax};
   F = T.incomplete ? 1 : Math.min(1.8, Math.max(0.7, Math.round(T.kcal/BASE_DAY*20)/20));
   // Protein sources follow the protein target, the rest (carbs, fat, fruit, veg) fills the calories.
   const BASE_P = 144, mid = (T.pMin+T.pMax)/2;
@@ -606,13 +614,14 @@ function recompute(){
 const V = d => SC[d.id];
 
 /* ---------- Saving: only in this browser ---------- */
-const KEYS = ["profile","weights","day","shop","extras","favs","train","log"];
+const KEYS = ["profile","weights","day","shop","extras","favs","train","log","eaten"];
 function docOf(k){
   if(k==="profile") return {...profile};
   if(k==="weights") return {entries:weights};
   if(k==="day"){ const o={}; SLOTS.forEach(s=>o[s.key]=sel[s.key].name); return {sel:o}; }
   if(k==="shop") return {days, checked:[...checked]};
   if(k==="extras") return {...extras};
+  if(k==="eaten") return {...eaten};
   if(k==="favs") return {items:favs};
   if(k==="train") return {plan:tPlan, days:tDays};
   if(k==="log") return {sessions:log.sessions};
@@ -623,6 +632,7 @@ function applyDoc(k,d){
   if(k==="weights" && Array.isArray(d.entries)) weights = d.entries.filter(e=>e&&typeof e.kg==="number"&&e.d).slice(-200);
   if(k==="day" && d.sel) SLOTS.forEach(s=>{ const x=byName(d.sel[s.key]); if(x&&x.cat===s.cat) sel[s.key]=x; });
   if(k==="extras" && Array.isArray(d.items) && d.d) extras = {d:d.d, items:d.items.filter(x=>x&&typeof x.kcal==="number").slice(0,50)};
+  if(k==="eaten" && d.d && Array.isArray(d.keys)) eaten={d:d.d, keys:d.keys.filter(x=>SLOTS.some(s=>s.key===x))};
   if(k==="favs" && Array.isArray(d.items)) favs = d.items.filter(x=>x&&x.name).slice(0,40);
   if(k==="log" && Array.isArray(d.sessions)) log={sessions:d.sessions.filter(x=>x&&x.d&&x.ex).slice(-300)};
   if(k==="train" && (d.plan==="split"||d.plan==="ganz")){ tPlan=d.plan; if(d.days) tDays={...tDays, ...d.days}; }
@@ -648,42 +658,64 @@ function dayTotals(){
   return {list, xs, kcal: list.reduce((a,d)=>a+d.kcal,0) + xs.reduce((a,x)=>a+x.kcal,0),
           p: Math.round(list.reduce((a,d)=>a+d.p,0) + xs.reduce((a,x)=>a+x.p,0))};
 }
+function todayEaten(){ if(eaten.d!==todayISO()) eaten={d:todayISO(), keys:[]}; return eaten.keys; }
+const isEaten = key => todayEaten().includes(key);
+function eatenTotals(){
+  const ks=todayEaten(), xs=todayExtras();
+  const list=SLOTS.filter(s=>ks.includes(s.key)).map(s=>V(sel[s.key]));
+  return {n:list.length, kcal:list.reduce((a,d)=>a+d.kcal,0)+xs.reduce((a,x)=>a+x.kcal,0),
+          p:Math.round(list.reduce((a,d)=>a+d.p,0)+xs.reduce((a,x)=>a+x.p,0))};
+}
+function restText(){
+  const e=eatenTotals();
+  if(T.incomplete) return `Gegessen: ${fmt(e.kcal)} kcal und ${e.p} g Eiweiß.`;
+  const rk=TARGET.kcal-e.kcal, rp=TARGET.pMin-e.p;
+  return `${rk>=0?`Noch ${fmt(rk)} kcal`:`${fmt(-rk)} kcal über dem Ziel`}${rp>0?` und ${rp} g Eiweiß`:", Eiweißziel erreicht"}.`;
+}
+function setEaten(key,on){
+  const ks=todayEaten();
+  eaten.keys = on ? [...new Set([...ks,key])] : ks.filter(x=>x!==key);
+  persist("eaten");
+}
+function flashSummary(){ const sm=document.getElementById("summary"); sm.classList.remove("flash"); void sm.offsetWidth; sm.classList.add("flash"); }
 const signed = (n,u) => (n>0?"+":n<0?"−":"±")+fmt(Math.abs(n))+u;
 function choose(key, dish){
   const before=dayTotals();
   sel[key]=dish; saveSel(); renderDay(); renderRecipes();
   const after=dayTotals(), s=SLOTS.find(x=>x.key===key);
-  toast(`${s.label}: ${dish.name}. Heute jetzt ${fmt(after.kcal)} kcal (${signed(after.kcal-before.kcal," kcal")}) und ${after.p} g Eiweiß (${signed(after.p-before.p," g")}).`);
-  const sm=document.getElementById("summary"); sm.classList.remove("flash"); void sm.offsetWidth; sm.classList.add("flash");
+  toast(isEaten(key) ? `${s.label}: ${dish.name}. ${restText()}` : `${s.label} geplant: ${dish.name}. Tippe auf „Gegessen“, sobald du es gegessen hast.`);
+  flashSummary();
 }
 function renderSummary(){
   const {list, xs, kcal, p} = dayTotals();
+  const e = eatenTotals();
   const warmCount = list.filter(d=>d.warm).length;
+  const maxK = Math.max(TARGET.kcal*1.15, e.kcal), maxP = Math.max(TARGET.pMax*1.1, e.p);
+  const rk = TARGET.kcal - e.kcal, rp = TARGET.pMin - e.p;
   const diff = kcal-TARGET.kcal;
-  let kStat, kCls;
-  if(T.incomplete){kStat="";kCls="";}
-  else if(Math.abs(diff)<=100){kStat=diff<=0?`Passt zu deinem Ziel – noch ${fmt(-diff)} kcal frei.`:`Passt zu deinem Ziel – ${fmt(diff)} kcal drüber, kein Problem.`;kCls="ok";}
-  else if(diff>0){kStat=`${fmt(diff)} kcal über dem Ziel – tausch ein Gericht gegen ein leichteres.`;kCls="warn";}
-  else {kStat=`${fmt(-diff)} kcal unter dem Ziel – ein Snack mehr ist okay.`;kCls="warn";}
-  let pStat,pCls;
-  if(T.incomplete){pStat="";pCls="";}
-  else if(p<TARGET.pMin){pStat=`${TARGET.pMin-p} g zu wenig – wähl ein eiweißreicheres Gericht.`;pCls="warn";}
-  else if(p>TARGET.pMax+15){pStat="Etwas viel, schadet aber nicht.";pCls="ok";}
-  else {pStat="Im Zielbereich – gut für deine Muskeln.";pCls="ok";}
-  const maxK = Math.max(2300, TARGET.kcal*1.3), maxP = Math.max(200, TARGET.pMax*1.3);
+  let plan;
+  if(T.incomplete) plan="";
+  else if(Math.abs(diff)<=100) plan="Dein Plan passt zum Ziel.";
+  else if(diff>0) plan=`Dein Plan liegt ${fmt(diff)} kcal über dem Ziel – tausch ein Gericht gegen ein leichteres.`;
+  else plan=`Dein Plan liegt ${fmt(-diff)} kcal unter dem Ziel – ein Snack mehr ist okay.`;
+  if(!T.incomplete && p<TARGET.pMin) plan+=` Für genug Eiweiß fehlen im Plan noch ${TARGET.pMin-p} g.`;
   document.getElementById("summary").innerHTML = `
     <div class="metric">
-      <div class="lbl2">Heute geplant</div>
-      <div class="top"><span class="big num">${fmt(kcal)} kcal</span><span class="of num">${T.incomplete?"":"Ziel ca. "+fmt(Math.round(TARGET.kcal/10)*10)}</span></div>
-      <div class="bar" aria-hidden="true"><span class="zone" style="left:${(TARGET.kcal-100)/maxK*100}%;width:${200/maxK*100}%"></span><i style="width:${Math.min(kcal/maxK,1)*100}%;opacity:.85"></i></div>
-      <div class="status ${kCls}">${kStat}</div>
+      <div class="lbl2">Heute gegessen</div>
+      <div class="top"><span class="big num">${fmt(e.kcal)} kcal</span><span class="of num">${T.incomplete?"":"von ca. "+fmt(Math.round(TARGET.kcal/10)*10)}</span></div>
+      <div class="bar" aria-hidden="true"><i style="width:${Math.min(e.kcal/maxK,1)*100}%"></i>${T.incomplete?"":`<span class="mark" style="left:${TARGET.kcal/maxK*100}%"></span>`}</div>
+      <div class="status ${T.incomplete?"":rk>=0?"ok":"warn"}"><b>${T.incomplete?"":rk>=0?`Noch ${fmt(rk)} kcal übrig`:`${fmt(-rk)} kcal über dem Ziel`}</b></div>
     </div>
     <div class="metric">
-      <div class="top"><span class="big num">${p} g Eiweiß</span><span class="of num">${T.incomplete?"":`Ziel ${TARGET.pMin}–${TARGET.pMax} g`}</span></div>
-      <div class="bar" aria-hidden="true"><span class="zone" style="left:${TARGET.pMin/maxP*100}%;width:${(TARGET.pMax-TARGET.pMin)/maxP*100}%"></span><i style="width:${Math.min(p/maxP,1)*100}%;opacity:.85"></i></div>
-      <div class="status ${pCls}">${pStat}</div>
+      <div class="top"><span class="big num">${e.p} g Eiweiß</span><span class="of num">${T.incomplete?"":`Ziel ${TARGET.pMin}–${TARGET.pMax} g`}</span></div>
+      <div class="bar" aria-hidden="true"><i style="width:${Math.min(e.p/maxP,1)*100}%"></i>${T.incomplete?"":`<span class="mark" style="left:${TARGET.pMin/maxP*100}%"></span>`}</div>
+      <div class="status ${T.incomplete?"":rp>0?"":"ok"}"><b>${T.incomplete?"":rp>0?`Noch ${rp} g Eiweiß`:"Eiweißziel erreicht"}</b></div>
     </div>
-    ${xs.length?`<div class="status">inklusive ${xs.length} ${xs.length===1?"Extra":"Extras"} von heute</div>`:""}
+    <div class="plansum">
+      <span>${e.n} von ${SLOTS.length} Mahlzeiten gegessen${xs.length?` · ${xs.length} ${xs.length===1?"Extra":"Extras"}`:""}</span>
+      <span>Ganzer Tag geplant: <b class="num">${fmt(kcal)} kcal · ${p} g Eiweiß</b></span>
+      ${plan?`<span>${plan}</span>`:""}
+    </div>
     ${T.incomplete?`<div class="status">Beispielwerte für einen Tag mit ca. 1.740 kcal.</div>`:""}
     <button class="linkbtn" type="button" data-view="werte">${T.incomplete?"Auf mich einstellen":"Gewicht eintragen oder Profil ändern"}</button>
     ${warmCount>1?`<div class="notice"><span><b>${warmCount} warme Mahlzeiten heute.</b> Das ist okay als Ausnahme. Sonst tausch das Frühstück gegen eine kalte Variante.</span></div>`:""}`;
@@ -694,20 +726,22 @@ function renderSlots(){
   wrap.innerHTML = SLOTS.map(s=>{
     const d = V(sel[s.key]);
     const cls = s.cat==="w"?"w":s.cat==="k"?"k":s.cat;
-    return `<article class="card meal ${cls}">
-      <div class="slot"><span>${esc(s.label)}</span>${s.sub?`<small>${esc(s.sub)}</small>`:""}</div>
+    const done = isEaten(s.key);
+    return `<article class="card meal ${cls} ${done?"eaten":""}">
+      <div class="slot"><span>${esc(s.label)}</span>${done?`<small class="inplan">✓ gegessen</small>`:s.sub?`<small>${esc(s.sub)}</small>`:""}</div>
       <h3>${esc(d.name)}</h3>
       ${tagHtml(d)}
       <ul class="z">${d.z.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>
       ${d.tip?`<div class="tip">${esc(d.tip)}</div>`:""}
+      <button class="btn eatbtn ${done?"on":"primary"}" type="button" data-eat="${s.key}" aria-pressed="${done}">${done?"✓ Gegessen – rückgängig":"Gegessen"}</button>
       <div class="actions">
-        <button class="btn primary" type="button" data-swap="${s.key}">Tauschen</button>
+        <button class="btn" type="button" data-swap="${s.key}">Tauschen</button>
         <button class="btn icon" type="button" data-rand="${s.key}" aria-label="Zufälliges Gericht für ${esc(s.label)}" title="Zufällig">🎲</button>
       </div>
     </article>`;
   }).join("");
 }
-function renderDay(){renderSummary();renderSlots();renderExtras();if(typeof renderShop==="function")renderShop();}
+function renderDay(){renderSummary();renderSlots();renderExtras();renderRecDay();if(typeof renderShop==="function")renderShop();}
 
 /* Sheet */
 let sheetSlot=null, sheetTyp="Alle", lastFocus=null;
@@ -729,7 +763,7 @@ function renderSheet(){
   const cur = sel[sheetSlot.key], curV = V(cur);
   const items = DISHES.filter(d=>d.cat===sheetSlot.cat && (sheetTyp==="Alle"||d.typ===sheetTyp)).map(V);
   const tot = dayTotals();
-  document.getElementById("sheetNow").innerHTML = `Heute geplant: <b class="num">${fmt(tot.kcal)} kcal · ${tot.p} g Eiweiß</b>${T.incomplete?"":` (Ziel ca. ${fmt(Math.round(TARGET.kcal/10)*10)} kcal · ${TARGET.pMin}–${TARGET.pMax} g)`}`;
+  document.getElementById("sheetNow").innerHTML = `Ganzer Tag geplant: <b class="num">${fmt(tot.kcal)} kcal · ${tot.p} g Eiweiß</b>${T.incomplete?"":` (Ziel ca. ${fmt(Math.round(TARGET.kcal/10)*10)} kcal · ${TARGET.pMin}–${TARGET.pMax} g)`}`;
   document.getElementById("sheetList").innerHTML = items.map(d=>`
     <button type="button" class="opt ${d.id===cur.id?"cur":""}" data-pick="${d.id}">
       <b>${esc(d.name)}${d.id===cur.id?" · aktuell":""}</b>
@@ -744,7 +778,8 @@ let rCat="alle", rTyp="Alle", rQ="";
 function renderRecDay(){
   const el=document.getElementById("recDay"); if(!el) return;
   const t=dayTotals();
-  el.innerHTML=`<span>Heute geplant</span><b class="num">${fmt(t.kcal)} kcal · ${t.p} g Eiweiß</b>${T.incomplete?"":`<span class="num">Ziel ca. ${fmt(Math.round(TARGET.kcal/10)*10)} kcal · ${TARGET.pMin}–${TARGET.pMax} g</span>`}`;
+  const e=eatenTotals();
+  el.innerHTML=`<span>Heute gegessen</span><b class="num">${fmt(e.kcal)} kcal · ${e.p} g Eiweiß</b><span>${esc(restText())}</span>`;
 }
 function renderRecipes(){
   renderRecDay();
@@ -755,9 +790,7 @@ function renderRecipes(){
   const items = DISHES.map(V).filter(d=>(rCat==="alle"||d.cat===rCat)&&(rTyp==="Alle"||d.typ===rTyp)&&(!q||d.name.toLowerCase().includes(q)||d.z.join(" ").toLowerCase().includes(q)));
   document.getElementById("recCount").textContent = `${items.length} ${items.length===1?"Gericht":"Gerichte"}`;
   document.getElementById("recList").innerHTML = items.map(d=>{
-    const btns = d.cat==="sn"
-      ? `<button class="btn" type="button" data-use="${d.id}" data-slot="s1">Als Snack vormittags</button><button class="btn" type="button" data-use="${d.id}" data-slot="s2">Als Snack nachmittags</button>`
-      : `<button class="btn primary" type="button" data-use="${d.id}" data-slot="${d.cat}">Für heute wählen</button>`;
+    const btns = `<button class="btn primary" type="button" data-ate="${d.id}">Jetzt gegessen</button><button class="btn" type="button" data-plan="${d.id}">Für heute planen</button>`;
     const inPlan = SLOTS.filter(s=>sel[s.key].id===d.id).map(s=>s.key==="s1"?"Snack vormittags":s.key==="s2"?"Snack nachmittags":s.label);
     return `<article class="card rec">
       <div class="slot"><span>${CAT[d.cat]}</span>${inPlan.length?`<small class="inplan">✓ heute: ${esc(inPlan.join(", "))}</small>`:""}</div>
@@ -1151,7 +1184,7 @@ function todayExtras(){ if(extras.d!==todayISO()) extras={d:todayISO(), items:[]
 function renderExtras(){
   const xs=todayExtras(), el=document.getElementById("extras");
   el.innerHTML = `<h2>Extra gegessen</h2>
-    ${xs.length ? `<div style="margin-top:6px">${xs.map((x,i)=>`<div class="xrow"><span class="xn">${esc(x.name)}<small class="num">${numDE(x.g,0)} g · ${fmt(Math.round(x.kcal))} kcal · ${numDE(x.p)} g Eiweiß</small></span><button type="button" data-xdel="${i}" aria-label="${esc(x.name)} entfernen">✕</button></div>`).join("")}</div>`
+    ${xs.length ? `<div style="margin-top:6px">${xs.map((x,i)=>`<div class="xrow"><span class="xn">${esc(x.name)}<small class="num">${x.g?numDE(x.g,0)+" g · ":""}${fmt(Math.round(x.kcal))} kcal · ${numDE(x.p)} g Eiweiß</small></span><button type="button" data-xdel="${i}" aria-label="${esc(x.name)} entfernen">✕</button></div>`).join("")}</div>`
       : `<p class="tip" style="margin:6px 0 0">Lust auf etwas anderes? Scann den Barcode oder trag die Werte von der Packung ein. Es wird zu deinem Tag gezählt und als Favorit gemerkt.</p>`}
     <div class="actions" style="margin-top:10px"><button class="btn primary" type="button" id="openAdd">+ Lebensmittel hinzufügen</button></div>`;
 }
@@ -1353,6 +1386,26 @@ document.addEventListener("click",e=>{
   if(b.dataset.pick){ const k=sheetSlot.key; closeSheet(); choose(k, DISHES[+b.dataset.pick]); return; }
   if(b.dataset.rcat){ rCat=b.dataset.rcat; renderRecipes(); return; }
   if(b.dataset.rtyp){ rTyp=b.dataset.rtyp; renderRecipes(); return; }
+  if(b.dataset.eat){
+    const k=b.dataset.eat, on=!isEaten(k); setEaten(k,on); renderDay(); renderRecDay();
+    toast(on ? `${V(sel[k]).name} gegessen. ${restText()}` : "Wieder auf „nicht gegessen“ gesetzt."); flashSummary(); return;
+  }
+  if(b.dataset.ate || b.dataset.plan){
+    const d=DISHES[+(b.dataset.ate||b.dataset.plan)], ate=!!b.dataset.ate;
+    const keys=SLOTS.filter(s=>s.cat===d.cat).map(s=>s.key);
+    const free=keys.find(k=>!isEaten(k));
+    if(ate && !free){
+      // all matching meals already eaten: count it as an extra
+      const v=V(d); todayExtras().push({name:v.name, g:0, kcal:v.kcal, p:v.p}); persist("extras");
+      renderDay(); renderRecipes(); toast(`${v.name} als Extra gegessen. ${restText()}`); flashSummary(); return;
+    }
+    const key = free || keys[keys.length-1];
+    sel[key]=d; saveSel(); if(ate) setEaten(key,true);
+    renderDay(); renderRecipes();
+    const s=SLOTS.find(x=>x.key===key);
+    toast(ate ? `${V(d).name} gegessen. ${restText()}` : `${V(d).name} ist jetzt dein ${s.label}${s.key==="s1"?" vormittags":s.key==="s2"?" nachmittags":""}.`);
+    flashSummary(); return;
+  }
   if(b.dataset.use){
     choose(b.dataset.slot, DISHES[+b.dataset.use]); return;
   }
