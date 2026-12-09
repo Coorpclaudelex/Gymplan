@@ -170,6 +170,13 @@ select.inp{font-size:17px}
 .linkbtn{background:none;border:0;padding:0;color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px;min-height:44px}
 
 [hidden]{display:none !important}
+.nextday{border-radius:14px;padding:12px 14px;background:var(--accent-soft);font-size:15px}
+.hs h2{font-size:19px}
+.hs .meta{color:var(--muted);font-size:14px;margin-top:2px}
+.hs .exr{border-top:1px solid var(--line);padding:8px 0;font-size:15px}
+.hs .exr:first-of-type{border-top:0}
+.hs .exr b{display:block;font-weight:600}
+.hs .exr span{color:var(--muted);font-variant-numeric:tabular-nums}
 .logbox{grid-column:1 / -1;display:grid;gap:8px;margin-top:8px;padding-top:10px;border-top:1px solid var(--line)}
 .logpart{font-weight:600;font-size:15px;margin-top:4px}
 .setrow{display:grid;grid-template-columns:52px 1fr 26px 1fr 40px;gap:8px;align-items:center}
@@ -253,8 +260,12 @@ select.inp{font-size:17px}
       <h1>Training</h1>
       <p class="lead" id="trainLead"></p>
     </div>
+    <div class="seg" id="tMode" role="group" aria-label="Ansicht" style="grid-template-columns:1fr 1fr"></div>
+    <div id="histView" style="display:grid;gap:12px" hidden></div>
+    <div id="trainMain" style="display:grid;gap:14px">
     <div class="segs" id="planSeg" role="group" aria-label="Trainingsplan"></div>
     <div class="seg" id="seg" role="group" aria-label="Trainingstag"></div>
+    <div class="nextday" id="nextDay" hidden></div>
     <div class="card" id="warmup"></div>
     <p class="tip" style="margin:0">Trag bei jeder Übung Gewicht und Wiederholungen ein. Alles wird sofort gespeichert. Grau siehst du die Werte vom letzten Mal.</p>
     <div id="exList" style="display:grid;gap:12px"></div>
@@ -268,6 +279,7 @@ select.inp{font-size:17px}
         <li><b>Zeit knapp?</b> Lass den letzten Satz der kleinen Übungen weg, nie die Hauptübungen.</li>
       </ul>
     </div>
+      </div>
   </section>
 
   <!-- EINKAUF -->
@@ -592,7 +604,7 @@ function docOf(k){
   if(k==="shop") return {days, checked:[...checked]};
   if(k==="extras") return {...extras};
   if(k==="favs") return {items:favs};
-  if(k==="train") return {plan:tPlan};
+  if(k==="train") return {plan:tPlan, days:tDays};
   if(k==="log") return {sessions:log.sessions};
 }
 function applyDoc(k,d){
@@ -603,7 +615,7 @@ function applyDoc(k,d){
   if(k==="extras" && Array.isArray(d.items) && d.d) extras = {d:d.d, items:d.items.filter(x=>x&&typeof x.kcal==="number").slice(0,50)};
   if(k==="favs" && Array.isArray(d.items)) favs = d.items.filter(x=>x&&x.name).slice(0,40);
   if(k==="log" && Array.isArray(d.sessions)) log={sessions:d.sessions.filter(x=>x&&x.d&&x.ex).slice(-300)};
-  if(k==="train" && (d.plan==="split"||d.plan==="ganz")) tPlan=d.plan;
+  if(k==="train" && (d.plan==="split"||d.plan==="ganz")){ tPlan=d.plan; if(d.days) tDays={...tDays, ...d.days}; }
   if(k==="shop"){ if(d.days) days=Math.min(7,Math.max(1,+d.days||3)); if(Array.isArray(d.checked)) checked=new Set(d.checked); }
 }
 const syncState = "local";
@@ -728,11 +740,15 @@ function renderRecipes(){
 }
 
 /* Training */
-let tDay="O";
+let tDays={split:"O", ganz:"A"}, tDay="O", tMode="train";
 function renderTraining(){
   const split = tPlan==="split";
   const days = split ? [["O","Oberkörper"],["U","Unterkörper"]] : [["A","Tag A"],["B","Tag B"],["C","Tag C *"]];
-  if(!days.some(d=>d[0]===tDay)) tDay=days[0][0];
+  tDay = tDays[tPlan];
+  if(!days.some(d=>d[0]===tDay)) tDay=tDays[tPlan]=days[0][0];
+  renderMode();
+  const nd=nextDayInfo(), ndEl=document.getElementById("nextDay");
+  ndEl.hidden=!nd; ndEl.innerHTML=nd||"";
   document.getElementById("planSeg").innerHTML = [["split","2er-Split","Oberkörper / Unterkörper"],["ganz","Ganzkörper","A / B, optional C"]]
     .map(([k,l,sub])=>`<button type="button" data-tplan="${k}" aria-pressed="${k===tPlan}">${l}<small>${sub}</small></button>`).join("");
   document.getElementById("trainLead").textContent = split
@@ -754,6 +770,54 @@ function renderTraining(){
       <div class="sets num">${e[1]} × ${esc(e[2])}<span>Pause ${esc(e[3])}</span></div>
       ${e[4]?`<div class="tip">${esc(e[4])}</div>`:"<div></div>"}
       ${logHtml(e)}
+    </article>`).join("");
+}
+
+/* ---------- Welcher Tag ist dran? & Verlauf ---------- */
+const DAYNAMES = {O:"Oberkörper", U:"Unterkörper", A:"Tag A", B:"Tag B", C:"Tag C"};
+const PLANNAMES = {split:"2er-Split", ganz:"Ganzkörper"};
+function lastSession(plan, beforeToday){
+  const t=todayISO();
+  for(let i=log.sessions.length-1;i>=0;i--){ const x=log.sessions[i]; if(x.plan===plan && (!beforeToday || x.d<t)) return x; }
+  return null;
+}
+function nextOf(plan, day){ return plan==="split" ? (day==="O"?"U":"O") : (day==="A"?"B":"A"); }
+function suggestDay(){
+  const t=todayISO();
+  const today=log.sessions.filter(x=>x.d===t && x.plan===tPlan).pop();
+  if(today){ tDays[tPlan]=today.day; return; }
+  const last=lastSession(tPlan,true);
+  if(last) tDays[tPlan]=nextOf(tPlan,last.day);
+}
+function nextDayInfo(){
+  const last=lastSession(tPlan,true); if(!last) return "";
+  const nxt=nextOf(tPlan,last.day);
+  return `Zuletzt: <b>${DAYNAMES[last.day]}</b> am ${fmtDate(last.d)}. Als Nächstes ist <b>${DAYNAMES[nxt]}</b> dran.`;
+}
+function renderMode(){
+  document.getElementById("tMode").innerHTML = [["train","Training"],["hist","Verlauf"]].map(([k,l])=>`<button type="button" data-tmode="${k}" aria-pressed="${k===tMode}">${l}</button>`).join("");
+  document.getElementById("trainMain").hidden = tMode!=="train";
+  document.getElementById("histView").hidden = tMode!=="hist";
+  if(tMode==="hist") renderHistory();
+}
+function displayName(k){
+  for(const plan of [SPLIT,TRAIN]) for(const d in plan) for(const e of plan[d]) for(const part of partsOf(e[0])) if(exKey(part)===k) return part;
+  return k.charAt(0).toUpperCase()+k.slice(1);
+}
+function renderHistory(){
+  const el=document.getElementById("histView");
+  const ss=log.sessions.filter(x=>x.ex && Object.keys(x.ex).length).slice().sort((a,b)=>a.d<b.d?1:a.d>b.d?-1:0);
+  if(!ss.length){ el.innerHTML=`<div class="card"><h2>Noch keine Trainings</h2><p class="tip" style="margin:6px 0 0">Trag unter „Training“ bei den Übungen Gewicht und Wiederholungen ein. Danach siehst du hier jedes Training mit Datum.</p></div>`; return; }
+  const now=new Date(), wk=new Date(now); wk.setDate(now.getDate()-((now.getDay()+6)%7)); wk.setHours(0,0,0,0);
+  const thisWeek=ss.filter(x=>new Date(x.d+"T12:00:00")>=wk).length;
+  const wd=iso=>new Date(iso+"T12:00:00").toLocaleDateString("de-DE",{weekday:"short"});
+  el.innerHTML = `<div class="card"><div class="grid2">
+      <div class="val"><small>Trainings gesamt</small><b class="num">${ss.length}</b></div>
+      <div class="val"><small>Diese Woche</small><b class="num">${thisWeek}</b></div></div></div>`
+    + ss.slice(0,60).map(x=>`<article class="card hs">
+      <h2>${wd(x.d)}, ${fmtDate(x.d)}</h2>
+      <div class="meta">${PLANNAMES[x.plan]||""} · ${DAYNAMES[x.day]||x.day}</div>
+      <div style="margin-top:6px">${Object.entries(x.ex).filter(([k,v])=>hasData(v)).map(([k,v])=>`<div class="exr"><b>${esc(displayName(k))}</b><span>${v.filter(z=>z&&(z.kg!=null||z.r!=null)).map(setTxt).join(" · ")}</span></div>`).join("")}</div>
     </article>`).join("");
 }
 
@@ -1263,8 +1327,9 @@ document.addEventListener("click",e=>{
     const s=SLOTS.find(x=>x.key===b.dataset.slot);
     toast(`„${d.name}“ ist jetzt dein ${s.label}${s.key==="s1"?" vormittags":s.key==="s2"?" nachmittags":""}.`); return;
   }
-  if(b.dataset.tday){ tDay=b.dataset.tday; renderTraining(); return; }
-  if(b.dataset.tplan){ tPlan=b.dataset.tplan; tDay=""; persist("train"); renderTraining(); return; }
+  if(b.dataset.tday){ tDays[tPlan]=b.dataset.tday; persist("train"); renderTraining(); return; }
+  if(b.dataset.tmode){ tMode=b.dataset.tmode; renderTraining(); window.scrollTo(0,0); return; }
+  if(b.dataset.tplan){ tPlan=b.dataset.tplan; suggestDay(); persist("train"); renderTraining(); return; }
 });
 document.getElementById("sheetClose").addEventListener("click",closeSheet);
 document.getElementById("scrim").addEventListener("click",()=>{ if(document.getElementById("addSheet").classList.contains("on")) closeAdd(); else closeSheet(); });
@@ -1273,7 +1338,7 @@ document.getElementById("q").addEventListener("input",e=>{ rQ=e.target.value; re
 document.getElementById("resetDay").addEventListener("click",()=>{ SLOTS.forEach(s=>sel[s.key]=byName(s.def)); saveSel(); renderDay(); toast("Standardplan wiederhergestellt."); });
 window.addEventListener("hashchange",()=>show(location.hash.slice(1)));
 
-loadLocal(); renderAll();
+loadLocal(); suggestDay(); renderAll();
 show(location.hash.slice(1));
 </script>
 </body>
